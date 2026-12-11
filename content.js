@@ -21,6 +21,12 @@
   let runInspectorStatus = "FAILED";
   let userMetric = "payingUsers";
   let selectedActorIds = null;
+  let actorQuery = "";
+  const earningsSelection = new Set();
+  let dateRange;
+  let rangeDraft;
+  let rangeQueue = [];
+  let rangeRequest = null;
   let actorPickerOpen = false;
   let helpOpen = false;
   const expandedQualityActorIds = new Set();
@@ -147,8 +153,9 @@
   function offsetMonth(month, offset) {
     const match = String(month || "").match(/^(\d{4})-(\d{2})$/);
     if (!match) return "";
-    const date = new Date(Number(match[1]), Number(match[2]) - 1 + offset, 1);
-    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+    const date = new Date(2000, 0, 1);
+    date.setFullYear(Number(match[1]), Number(match[2]) - 1 + offset, 1);
+    return `${String(date.getFullYear()).padStart(4, "0")}-${String(date.getMonth() + 1).padStart(2, "0")}`;
   }
 
   function dateIsVisibleForMonth(date, month) {
@@ -588,12 +595,7 @@
       ...day,
       margin: day.revenueUsd ? day.profitUsd / day.revenueUsd : 0,
     }));
-    const total = daily.reduce((sum, day) => ({
-      revenueUsd: sum.revenueUsd + day.revenueUsd,
-      profitUsd: sum.profitUsd + day.profitUsd,
-      costUsd: sum.costUsd + day.costUsd,
-      margin: 0,
-    }), { revenueUsd: 0, profitUsd: 0, costUsd: 0, margin: 0 });
+    const total = financialTotal(daily);
     total.margin = total.revenueUsd ? total.profitUsd / total.revenueUsd : 0;
     return { ...data, daily, total };
   }
@@ -643,6 +645,7 @@
     const displayed = expanded ? series : series.slice(0, chartLegendPreviewLimit);
     const items = displayed.map((item) => {
       const color = actorColor(item.id);
+      if (chartKey === "earnings") return `<button type="button" class="ae-earnings-actor" data-ae-legend-actor="${escapeHtml(item.id)}" aria-pressed="${earningsSelection.has(item.id)}" title="${escapeHtml(item.name)}"><i style="background:${color}"></i>${escapeHtml(item.name)}</button>`;
       return `<span title="${escapeHtml(item.name)}" tabindex="0" data-ae-legend-actor="${escapeHtml(item.id)}" aria-label="Highlight ${escapeHtml(item.name)}"><i style="background:${color}"></i>${escapeHtml(item.name)}</span>`;
     }).join("");
     const toggle = series.length > chartLegendPreviewLimit
@@ -771,6 +774,63 @@
     });
   }
 
+  function financialTotal(days) {
+    const total = { revenueUsd: 0, profitUsd: 0, costUsd: 0 };
+    for (const day of days) {
+      total.revenueUsd += number(day.revenueUsd);
+      total.profitUsd += number(day.profitUsd);
+      total.costUsd += number(day.costUsd);
+    }
+    return total;
+  }
+
+  function rangeData() {
+    const { start, end } = dateRange;
+    const daily = [];
+    const actorDaily = {};
+    const actors = new Map();
+    const missing = [];
+    const missingActors = [];
+    let key = start.slice(0, 7);
+    while (key <= end.slice(0, 7)) {
+      const inRange = (day) => day.date >= start && day.date <= end && day.date.startsWith(key);
+      const data = months[key];
+      if (!data?.daily?.length || !data.actorBreakdown) missing.push(key);
+      daily.push(...(data?.daily || []).filter(inRange));
+      for (const actor of data?.actorBreakdown?.actors || []) {
+        actors.set(actor.id, actor);
+        const days = data.actorDaily?.[actor.id];
+        if (days) (actorDaily[actor.id] ||= []).push(...days.filter(inRange));
+        else if (actor.revenueUsd || actor.costUsd || actor.profitUsd) {
+          if (!missingActors.includes(key)) missingActors.push(key);
+        }
+      }
+      key = offsetMonth(key, 1);
+    }
+    return { month: start.slice(0, 7), custom: true, daily, total: financialTotal(daily),
+      actorDaily, actorBreakdown: { actors: [...actors.values()] }, missing, missingActors };
+  }
+
+  function requestRangeData() {
+    const range = rangeData();
+    rangeQueue = [...new Set([...range.missing, ...range.missingActors])].filter(key => key !== rangeRequest);
+    loadNextRangeMonth();
+  }
+
+  function loadNextRangeMonth() {
+    if (timeframe !== "range" || rangeRequest || !rangeQueue.length) return;
+    rangeRequest = rangeQueue.shift();
+    if (monthLoadStatus[rangeRequest]?.status === "loading") return;
+    window.postMessage({ source: MESSAGE_SOURCE, type: "REQUEST_MONTH", purpose: "range",
+      month: rangeRequest + "-01" }, window.location.origin);
+  }
+
+  function financialLedger(total) {
+    return `<div class="ae-stat-ledger ae-stat-ledger-4">${[["Revenue", "revenueUsd"], ["Net profit", "profitUsd"], ["Costs", "costUsd"]]
+      .map(([label, key]) => `<article><span>${label}</span><strong>${money(total[key])}</strong></article>`).join("")}
+      <article><span>Profit margin</span><strong>${total.revenueUsd ? percent(total.profitUsd / total.revenueUsd) : "—"}</strong></article></div>`;
+  }
+
   function stackedActorChart(data) {
     const actorDaily = data?.actorDaily || {};
     const actorInfo = new Map((data?.actorBreakdown?.actors || []).map((actor) => [actor.id, actor]));
@@ -808,6 +868,8 @@
       return `<g><line x1="0" y1="${y}" x2="${width}" y2="${y}" class="ae-guide"/><text x="0" y="${y - 4}" class="ae-stack-tick">${escapeHtml(compactMoney(value))}</text></g>`;
     }).join("");
 
+    const selectedSeries = chartSeries.filter(item => earningsSelection.has(item.id));
+    const hasSelection = selectedSeries.length > 0;
     const bars = dates.map((date, dateIndex) => {
       const x = dateIndex * slot + (slot - barWidth) / 2;
       let positive = 0;
@@ -828,9 +890,11 @@
         if (value > 0) positive += value;
         else negative += value;
         const color = actorColor(item.id);
-        return `<rect x="${x.toFixed(2)}" y="${y.toFixed(2)}" width="${barWidth.toFixed(2)}" height="${Math.max(segmentHeight, .6).toFixed(2)}" fill="${color}" class="ae-stack-segment" data-ae-stack-actor="${escapeHtml(item.id)}" data-ae-stack-day="${dateIndex}" data-ae-stack-display="${escapeHtml(compactMoney(value))}"></rect>`;
+        const highlight = hasSelection && (earningsSelection.has(item.id) ? "ae-stack-highlighted" : "ae-stack-dimmed");
+        return `<rect x="${x.toFixed(2)}" y="${y.toFixed(2)}" width="${barWidth.toFixed(2)}" height="${Math.max(segmentHeight, .6).toFixed(2)}" fill="${color}" class="ae-stack-segment ${highlight || ""}" data-ae-stack-actor="${escapeHtml(item.id)}" data-ae-stack-day="${dateIndex}" data-ae-stack-display="${escapeHtml(compactMoney(value))}"></rect>`;
       }).join("");
-      const valueLabel = `<text x="${(x + barWidth / 2).toFixed(2)}" y="${valueLabelY.toFixed(2)}" text-anchor="middle" class="ae-stack-value-label" data-ae-stack-value-label="${dateIndex}" aria-hidden="true"></text>`;
+      const selectedValue = selectedSeries.reduce((sum, item) => sum + valueFor(item, date), 0);
+      const valueLabel = `<text x="${(x + barWidth / 2).toFixed(2)}" y="${valueLabelY.toFixed(2)}" text-anchor="middle" class="ae-stack-value-label ${hasSelection ? "ae-stack-highlighted" : ""}" data-ae-stack-value-label="${dateIndex}" aria-hidden="true">${hasSelection ? compactMoney(selectedValue) : ""}</text>`;
       const tooltipData = escapeHtml(JSON.stringify({
         kind: "money",
         monthly: Boolean(data.yearly),
@@ -843,16 +907,16 @@
       }));
       const hitArea = `<rect x="${(dateIndex * slot).toFixed(2)}" y="${plotTop}" width="${slot.toFixed(2)}" height="${plotHeight}" class="ae-bar-hit" data-ae-bar-tooltip="${tooltipData}"></rect>`;
       const showLabel = data.yearly || dateIndex === 0 || dateIndex === dates.length - 1 || dateIndex % Math.max(1, Math.ceil(dates.length / 7)) === 0;
-      const label = showLabel ? `<text x="${(x + barWidth / 2).toFixed(2)}" y="244" text-anchor="middle" class="ae-stack-date">${escapeHtml(data.yearly ? new Date(`${date}T12:00:00`).toLocaleDateString("en-US", { month: "short" }) : date.slice(8))}</text>` : "";
+      const label = showLabel ? `<text x="${(x + barWidth / 2).toFixed(2)}" y="244" text-anchor="middle" class="ae-stack-date">${escapeHtml(data.yearly ? new Date(`${date}T12:00:00`).toLocaleDateString("en-US", { month: "short" }) : data.custom ? date.slice(5) : date.slice(8))}</text>` : "";
       return `${segments}${valueLabel}${hitArea}${label}`;
     }).join("");
 
     const legend = chartLegendMarkup(series, "earnings");
 
     return {
-      html: `<div class="ae-daily-chart-wrap">
+      html: `<div class="ae-daily-chart-wrap${hasSelection ? " ae-stack-highlight-active" : ""}" ${hasSelection ? "data-ae-selected-bars" : ""}>
         <svg class="ae-stacked-chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="${data.yearly ? "Monthly" : "Daily"} earnings by Actor">${guides}${bars}</svg>
-        <div class="ae-stack-axis-title">${data.yearly ? "Month of year" : "Day of month"}</div>
+        <div class="ae-stack-axis-title">${data.yearly ? "Month of year" : data.custom ? "Date" : "Day of month"}</div>
         <div class="ae-actor-legend">${legend}</div>
       </div>`,
       series,
@@ -864,9 +928,9 @@
   function dailyMixMarkup(data) {
     const chart = stackedActorChart(data);
     const yearly = Boolean(data?.yearly);
-    const status = yearly ? null : dailyLoadStatus[data?.month];
+    const status = yearly || data.custom ? null : dailyLoadStatus[data?.month];
     const captured = Object.keys(data?.actorDaily || {}).length;
-    const total = status?.total || data?.actorBreakdown?.actors?.filter((actor) => actor.revenueUsd > 0).length || 0;
+    const total = status?.total || data?.actorBreakdown?.actors?.filter((actor) => actor.revenueUsd || actor.costUsd || actor.profitUsd).length || 0;
     const progress = total ? Math.min(100, (captured / total) * 100) : 0;
 
     if (!chart) {
@@ -881,6 +945,7 @@
     }
 
     const metricLabel = dailyMetric === "profitUsd" ? "profit" : dailyMetric === "costUsd" ? "cost" : "revenue";
+    const picked = chart.series.filter((actor) => earningsSelection.has(actor.id));
     const totalValue = chart.series.reduce((sum, item) => sum + item.total, 0);
     const topActor = chart.series[0];
     const topActorShare = totalValue ? topActor.total / totalValue : 0;
@@ -905,16 +970,17 @@
             <button type="button" data-ae-metric="costUsd" class="${dailyMetric === "costUsd" ? "ae-active" : ""}">Cost</button>
           </div>
         </div>
-        <div class="ae-stat-ledger ae-stat-ledger-4">
+        ${picked.length ? `<div class="ae-card-heading"><span>${picked.length} ${picked.length === 1 ? "Actor" : "Actors"} selected in chart</span><button type="button" class="ae-legend-toggle" data-ae-clear-legend>Clear selection</button></div>
+          ${financialLedger(financialTotal(picked.flatMap((actor) => actor.daily)))}` : `<div class="ae-stat-ledger ae-stat-ledger-4">
           <article><span>Total ${escapeHtml(metricLabel)}</span><strong>${money(totalValue)}</strong><small>Across selected Actors</small></article>
           <article><span>Highest ${escapeHtml(metricLabel)}</span><strong>${money(topActor.total)}</strong><small title="${escapeHtml(topActor.name)}">${escapeHtml(topActor.name)} · ${percent(topActorShare)}</small></article>
           <article><span>Peak ${yearly ? "month" : "day"}</span><strong>${money(peakValue)}</strong><small>${escapeHtml(peakDateLabel)}</small></article>
           <article><span>Share from top 3 Actors</span><strong>${percent(topThreeShare)}</strong><small>Combined share of total ${escapeHtml(metricLabel)}</small></article>
-        </div>
+        </div>`}
         ${chart.html}
         ${status?.status === "loading" ? `<div class="ae-load-progress"><i style="width:${progress.toFixed(1)}%"></i><span>Loaded ${captured} of ${total} Actors</span></div>` : ""}
       </section>
-      <div class="ae-chart-note">Every stack segment represents a real Actor. The legend previews the top ${chartLegendPreviewLimit} for the selected metric; expand it to inspect and highlight every Actor.</div>
+      <div class="ae-chart-note">Select Actors in the legend to see their combined finances above the chart.</div>
     </div>`;
   }
 
@@ -1667,7 +1733,7 @@
     const revenue = daily.map((day) => day.revenueUsd);
     const profit = daily.map((day) => day.profitUsd);
     const maxValue = Math.max(...revenue, ...profit, 1);
-    const minValue = Math.min(...profit, 0);
+    const minValue = Math.min(...revenue, ...profit, 0);
     const revenuePath = linePath(revenue, width, height, minValue, maxValue);
     const profitPath = linePath(profit, width, height, minValue, maxValue);
     const span = maxValue - minValue || 1;
@@ -1705,8 +1771,8 @@
     }).join("");
     const shortDate = (date) => new Date(`${date}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" });
     return `<div class="ae-overview-pulse-wrap">
-      <svg class="ae-overview-sparkline" viewBox="0 0 ${width} ${height}" role="img" aria-label="Interactive daily revenue and profit trend">
-        <line x1="0" y1="${height}" x2="${width}" y2="${height}" class="ae-overview-spark-base" />
+      <svg class="ae-overview-sparkline" viewBox="-57 -8 ${width + 61} ${height + 16}" role="img" aria-label="Interactive daily revenue and profit trend">
+        ${[maxValue, (minValue + maxValue) / 2, minValue].map(value => `<g transform="translate(0 ${yFor(value)})"><line x2="${width}" class="ae-overview-spark-base"/><text x="-6" dy=".32em" text-anchor="end" class="ae-stack-tick">${compactMoney(value)}</text></g>`).join("")}
         <path d="${revenuePath}" class="ae-overview-spark-revenue"></path>
         <path d="${profitPath}" class="ae-overview-spark-profit"></path>
         ${hoverTargets}
@@ -1903,7 +1969,7 @@
     const periodMonth = activeView === "quality"
       ? timeframe === "year" ? `${yearlySelection || selectedMonth?.slice(0, 4) || localDateKey().slice(0, 4)}-01` : selectedMonth || localDateKey().slice(0, 7)
       : data.month;
-    const monthLabel = timeframe === "year" ? periodMonth.slice(0, 4) : new Date(`${periodMonth}-02T00:00:00`).toLocaleDateString("en-US", { month: "long", year: "numeric" });
+    const monthLabel = data.custom ? `${dateRange.start} – ${dateRange.end}` : timeframe === "year" ? periodMonth.slice(0, 4) : new Date(`${periodMonth}-02T00:00:00`).toLocaleDateString("en-US", { month: "long", year: "numeric" });
     const controlMonth = timeframe === "year" ? periodMonth : pendingMonth || periodMonth;
     const [selectedYear, selectedMonthNumber] = controlMonth.split("-");
     const currentYear = new Date().getFullYear();
@@ -1924,10 +1990,11 @@
         </div>
         <div class="ae-dashboard-controls">
           <div class="ae-period-picker">
-            <select id="ae-timeframe" aria-label="Timeframe"><option value="month" ${timeframe === "month" ? "selected" : ""}>Month</option><option value="year" ${timeframe === "year" ? "selected" : ""}>Year</option></select>
+            <select id="ae-timeframe" aria-label="Timeframe"><option value="month" ${timeframe === "month" ? "selected" : ""}>Month</option><option value="year" ${timeframe === "year" ? "selected" : ""}>Year</option><option value="range" ${data.custom ? "selected" : ""}>Custom range</option></select>
+            ${data.custom ? `<form id="ae-range-form"><label>From <input type="date" required id="ae-range-start" value="${rangeDraft.start}" max="${localDateKey()}"></label><label>To <input type="date" required id="ae-range-end" value="${rangeDraft.end}" max="${localDateKey()}" min="${rangeDraft.start}"></label><button>Apply</button></form>` : `
             <select id="ae-month-number" aria-label="Month" ${data.yearly ? "hidden" : ""}>${monthNames.map((name, index) => { const value = String(index + 1).padStart(2, "0"); return `<option value="${value}" ${value === selectedMonthNumber ? "selected" : ""}>${escapeHtml(name)}</option>`; }).join("")}</select>
             <select id="ae-year-number" aria-label="Year">${years.map((year) => `<option value="${year}" ${String(year) === selectedYear ? "selected" : ""}>${year}</option>`).join("")}</select>
-            <button id="ae-load-month" type="button">${loadState?.status === "loading" ? "Loading…" : "Load"}</button>
+            <button id="ae-load-month" type="button">${loadState?.status === "loading" ? "Loading…" : "Load"}</button>`}
           </div>
           <div class="ae-actor-picker ${actorPickerOpen ? "ae-picker-open" : ""}">
             <button id="ae-actor-picker-button" type="button" aria-haspopup="true" aria-expanded="${actorPickerOpen}"><span>${escapeHtml(actorFilterLabel)}</span><i>⌄</i></button>
@@ -1946,12 +2013,27 @@
         ${data.yearly ? "" : `
         <button type="button" data-ae-view="overview" class="${activeView === "overview" ? "ae-active" : ""}">Overview</button>`}
         <button type="button" data-ae-view="daily" class="${activeView === "daily" ? "ae-active" : ""}">${data.yearly ? "Monthly" : "Daily"} earnings <span>${Object.keys(data.actorDaily || {}).length || ""}</span></button>
-        <button type="button" data-ae-view="runs" class="${activeView === "runs" ? "ae-active" : ""}">Run activity <span>${Object.keys(data.actorRunDaily || {}).length || ""}</span></button>
+        ${data.custom ? "" : `<button type="button" data-ae-view="runs" class="${activeView === "runs" ? "ae-active" : ""}">Run activity <span>${Object.keys(data.actorRunDaily || {}).length || ""}</span></button>
         <button type="button" data-ae-view="users" class="${activeView === "users" ? "ae-active" : ""}">User activity <span>${Object.keys(data.actorUserDaily || {}).length || ""}</span></button>
         <button type="button" data-ae-view="actors" class="${activeView === "actors" ? "ae-active" : ""}">Actor performance <span>${pickedCount || ""}</span></button>
         <button type="button" data-ae-view="quality" class="${activeView === "quality" ? "ae-active" : ""}">Actor quality <span>${actorsForPicker.filter((actor) => actorQuality[actor.id]).length || ""}</span></button>
-        <button type="button" data-ae-view="acquisition" class="${activeView === "acquisition" ? "ae-active" : ""}">Traffic &amp; acquisition <span>${Object.keys(data.actorMarketing || {}).length || ""}</span></button>
+        <button type="button" data-ae-view="acquisition" class="${activeView === "acquisition" ? "ae-active" : ""}">Traffic &amp; acquisition <span>${Object.keys(data.actorMarketing || {}).length || ""}</span></button>`}
       </nav>`;
+
+    if (data.custom) {
+      const gaps = [...new Set([...data.missing, ...(activeView === "daily" || selectedActorIds !== null ? data.missingActors : [])])];
+      const coverage = gaps.length ? `<div class="ae-chart-note">Partial totals · missing data for ${gaps.map(key => {
+        const reason = monthLoadStatus[key]?.message || dailyLoadStatus[key]?.message;
+        return reason ? `${key} (${escapeHtml(reason)})` : key;
+      }).join(", ")}. ${rangeRequest ? "Loading daily records…" : "Apply the range again to retry."}</div>` : "";
+      let body;
+      if (activeView === "daily") {
+        if (Object.entries(data.actorDaily).some(([id, days]) => actorSelected(id) && days.length)) body = dailyMixMarkup(data);
+      } else if (overviewData.daily.length) {
+        body = `${financialLedger(overviewData.total)}<section class="ae-overview-card"><div class="ae-card-heading"><span>Daily financial trend</span><div class="ae-legend"><i class="ae-purple"></i>Revenue <i class="ae-green"></i>Profit</div></div>${overviewSparkline(overviewData.daily)}</section>`;
+      }
+      return `${shellStart}${coverage}${body || '<div class="ae-chart-note">No daily records for this selection.</div>'}</div>`;
+    }
 
     if (activeView === "quality") return `${shellStart}<div class="ae-chart-note">Current quality signals across known Actors. Quality is independent of the selected month or year.</div>${actorQualityMarkup(data)}</div>`;
 
@@ -2323,7 +2405,7 @@
       const currentMonth = localDateKey().slice(0, 7);
       selectedMonth = months[currentMonth] ? currentMonth : keys.at(-1) || null;
     }
-    const data = activeView === "quality" ? qualityData() : selectedMonth ? (timeframe === "year" ? yearlyData(yearlySelection || selectedMonth.slice(0, 4)) : months[selectedMonth]) : null;
+    const data = timeframe === "range" ? rangeData() : activeView === "quality" ? qualityData() : selectedMonth ? (timeframe === "year" ? yearlyData(yearlySelection || selectedMonth.slice(0, 4)) : months[selectedMonth]) : null;
     if (panelOpen && timeframe === "month" && (activeView === "overview" || activeView === "actors") && data?.month) {
       const comparisonKey = offsetMonth(data.month, -1);
       const comparisonData = months[comparisonKey];
@@ -2344,7 +2426,38 @@
     const content = root.querySelector("#ae-panel-content");
     const barTooltip = root.querySelector("#ae-bar-tooltip");
     if (barTooltip) barTooltip.hidden = true;
+    const focused = content.contains(document.activeElement) ? document.activeElement : null;
+    const pickerScroll = content.querySelector(".ae-picker-list")?.scrollTop || 0;
+    if (!actorPickerOpen) actorQuery = "";
     content.innerHTML = dashboardMarkup(data);
+    const pickerList = content.querySelector(".ae-picker-list");
+    const search = content.querySelector("#ae-actor-search");
+    const matchButton = content.querySelector('[data-ae-actors-action="all"]');
+    const clearButton = content.querySelector('[data-ae-actors-action="none"]');
+    function filterPicker() {
+      const query = actorQuery.trim().toLowerCase();
+      let matches = 0;
+      for (const label of pickerList.querySelectorAll("[data-ae-actor-label]")) {
+        label.hidden = !label.dataset.aeActorLabel.includes(query);
+        if (!label.hidden) matches++;
+      }
+      matchButton.textContent = query ? `Select matches (${matches})` : "Select all";
+      clearButton.textContent = query ? "Clear matches" : "Clear";
+      matchButton.disabled = clearButton.disabled = !matches;
+    }
+    if (search) {
+      search.value = actorQuery;
+      filterPicker();
+      pickerList.scrollTop = pickerScroll;
+      search.addEventListener("input", () => { actorQuery = search.value; filterPicker(); });
+    }
+    if (focused?.id) content.querySelector("#" + CSS.escape(focused.id))?.focus({ preventScroll: true });
+    else if (focused?.dataset.aeActorId || focused?.dataset.aeLegendActor) {
+      const attribute = focused.dataset.aeActorId ? "data-ae-actor-id" : "data-ae-legend-actor";
+      const section = focused.closest("[data-ae-section]")?.dataset.aeSection;
+      const container = section ? content.querySelector(`[data-ae-section="${section}"]`) : content;
+      container?.querySelector(`[${attribute}="${CSS.escape(focused.getAttribute(attribute))}"]`)?.focus({ preventScroll: true });
+    }
     const filteredOverview = data ? overviewForSelection(data) : null;
     const actorRevenue = selectedActors(data).reduce((sum, actor) => sum + actor.revenueUsd, 0);
     root.querySelector("#ae-launcher-label").textContent = filteredOverview?.total
@@ -2354,12 +2467,35 @@
 
     content.querySelector("#ae-timeframe")?.addEventListener("change", (event) => {
       timeframe = event.target.value;
+      if (timeframe === "range") {
+        const month = selectedMonth || localDateKey().slice(0, 7);
+        const lastDay = localDateKey(new Date(Number(month.slice(0, 4)), Number(month.slice(5)), 0));
+        dateRange ||= { start: month + "-01", end: lastDay < localDateKey() ? lastDay : localDateKey() };
+        rangeDraft = { ...dateRange };
+        if (activeView !== "daily") activeView = "overview";
+        requestRangeData();
+      }
       if (timeframe === "year") {
         if (!["daily", "runs", "users", "actors", "quality", "acquisition"].includes(activeView)) activeView = "daily";
-        loadYear(content.querySelector("#ae-year-number").value);
+        loadYear(content.querySelector("#ae-year-number")?.value || dateRange?.end.slice(0, 4) || localDateKey().slice(0, 4));
       }
       render();
     });
+    const rangeForm = content.querySelector("#ae-range-form");
+    if (rangeForm) {
+      const start = rangeForm.querySelector("#ae-range-start");
+      const end = rangeForm.querySelector("#ae-range-end");
+      rangeForm.addEventListener("input", () => {
+        rangeDraft = { start: start.value, end: end.value };
+        end.min = start.value;
+      });
+      rangeForm.addEventListener("submit", (event) => {
+        event.preventDefault();
+        dateRange = { start: start.value, end: end.value };
+        requestRangeData();
+        render();
+      });
+    }
     content.querySelector("#ae-load-month")?.addEventListener("click", () => {
       const monthNumber = content.querySelector("#ae-month-number")?.value;
       const yearNumber = content.querySelector("#ae-year-number")?.value;
@@ -2398,7 +2534,14 @@
     });
     content.querySelectorAll("[data-ae-actors-action]").forEach((button) => {
       button.addEventListener("click", () => {
-        selectedActorIds = button.dataset.aeActorsAction === "all" ? null : new Set();
+        const select = button.dataset.aeActorsAction === "all";
+        if (actorQuery.trim()) {
+          selectedActorIds ??= new Set(data.actorBreakdown.actors.map(actor => actor.id));
+          pickerList.querySelectorAll("label:not([hidden]) [data-ae-actor-id]").forEach(input => {
+            if (select) selectedActorIds.add(input.dataset.aeActorId);
+            else selectedActorIds.delete(input.dataset.aeActorId);
+          });
+        } else selectedActorIds = select ? null : new Set();
         actorPickerOpen = true;
         render();
       });
@@ -2409,15 +2552,9 @@
         if (selectedActorIds === null) selectedActorIds = new Set(allIds);
         if (checkbox.checked) selectedActorIds.add(checkbox.dataset.aeActorId);
         else selectedActorIds.delete(checkbox.dataset.aeActorId);
-        if (selectedActorIds.size === allIds.length) selectedActorIds = null;
+        if (allIds.every(id => selectedActorIds.has(id))) selectedActorIds = null;
         actorPickerOpen = true;
         render();
-      });
-    });
-    content.querySelector("#ae-actor-search")?.addEventListener("input", (event) => {
-      const query = event.target.value.trim().toLowerCase();
-      content.querySelectorAll("[data-ae-actor-label]").forEach((label) => {
-        label.hidden = Boolean(query) && !label.dataset.aeActorLabel.includes(query);
       });
     });
     content.querySelector("[data-ae-quality-refresh]")?.addEventListener("click", () => {
@@ -2488,8 +2625,20 @@
       hitArea.addEventListener("mousemove", (event) => positionBarTooltip(event, barTooltip));
       hitArea.addEventListener("mouseleave", () => { barTooltip.hidden = true; });
     });
+    content.querySelector("[data-ae-clear-legend]")?.addEventListener("click", () => {
+      earningsSelection.clear();
+      render();
+    });
+    content.querySelectorAll(".ae-earnings-actor").forEach(button => {
+      button.addEventListener("click", () => {
+        const id = button.dataset.aeLegendActor;
+        if (!earningsSelection.delete(id)) earningsSelection.add(id);
+        render();
+      });
+    });
     content.querySelectorAll("[data-ae-legend-actor]").forEach((legendItem) => {
       const chart = legendItem.closest(".ae-daily-chart-wrap");
+      if (chart.hasAttribute("data-ae-selected-bars")) return;
       legendItem.addEventListener("mouseenter", () => {
         setStackLegendHighlight(chart, legendItem.dataset.aeLegendActor);
       });
@@ -2641,9 +2790,14 @@
           const returnTo = comparisonMonthRequest?.returnTo;
           if (returnTo && months[returnTo]) selectedMonth = returnTo;
           comparisonMonthRequest = null;
-        } else if (event.data.status === "complete" && event.data.purpose !== "year") {
+        } else if (event.data.status === "complete" && !["range", "year"].includes(event.data.purpose)) {
           selectedMonth = key;
           pendingMonth = null;
+        }
+        if (rangeRequest === key && ["complete", "error"].includes(event.data.status)) {
+          rangeRequest = null;
+          if (event.data.purpose !== "range" && event.data.status === "complete") rangeQueue.unshift(key);
+          loadNextRangeMonth();
         }
         scheduleRender();
       }

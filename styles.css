@@ -2165,3 +2165,9 @@
   .ae-run-inspector-heading { align-items: flex-start; flex-direction: column; }
   .ae-run-inspector-tabs { margin-left: -14px; margin-right: -14px; padding-left: 14px; padding-right: 14px; }
 }
+
+#ae-range-form { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+#ae-range-form label { font-size: 11px; color: var(--ae-muted); }
+#ae-range-form input { font: inherit; color: var(--ae-text); background: var(--ae-card); border: 1px solid var(--ae-border); border-radius: 4px; padding: 3px; }
+.ae-earnings-actor { display: inline-flex; align-items: center; gap: 5px; font: inherit; font-size: 11px; cursor: pointer; padding: 3px 6px; border: 1px solid transparent; border-radius: 4px; background: transparent; color: var(--ae-muted); }
+.ae-earnings-actor[aria-pressed="true"] { border-color: var(--ae-blue); color: var(--ae-text); }

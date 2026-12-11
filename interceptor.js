@@ -281,7 +281,7 @@
 
   const maybeLoadDailyActors = async (month) => {
     const key = monthKey(month);
-    const actors = actorsByMonth.get(key)?.filter((actor) => actor.hasRevenue);
+    const actors = actorsByMonth.get(key)?.filter((actor) => actor.hasEarnings);
     const template = profitRequestByMonth.get(key);
     if (!key || !actors?.length || !template || loadingMonths.has(key)) return;
 
@@ -325,6 +325,7 @@
     };
     await Promise.all(Array.from({ length: Math.min(4, actors.length) }, worker));
 
+    if (stopped) loadingMonths.delete(key);
     if (!stopped) {
       post({ type: "ACTOR_DAILY_STATUS", month: key, status: "complete", completed, total: actors.length });
     }
@@ -515,7 +516,7 @@
           .filter((item) => item?.actor?._id)
           .map((item) => ({
             id: String(item.actor._id),
-            hasRevenue: Number(item?.earningsStats?.totalRevenueUsd) > 0,
+            hasEarnings: ["totalRevenueUsd", "totalCostUsd", "totalProfitUsd"].some(field => Boolean(Number(item?.earningsStats?.[field]))),
           }))
         : [];
       actorsByMonth.set(key, actors);
@@ -634,7 +635,7 @@
 
   const requestMonth = async (month, purpose = "navigation") => {
     const key = monthKey(month);
-    const background = purpose === "comparison" || purpose === "year";
+    const background = ["comparison", "year", "range"].includes(purpose);
     if (!/^\d{4}-\d{2}$/.test(key) || manualLoadingMonths.has(key)) return;
     if (!latestProfitTemplate) {
       post({ type: "MONTH_LOAD_STATUS", month: key, status: "error", message: "Reload Apify Monetization first so an authenticated request can be captured.", purpose });
@@ -662,6 +663,7 @@
       const [profitPayload, breakdownPayload] = await Promise.all([profitResponse.json(), breakdownResponse.json()]);
       publish(profitUrl, profitPayload, { background });
       publish(breakdownUrl, breakdownPayload, { background });
+      if (purpose === "range") await maybeLoadDailyActors(key);
       post({ type: "MONTH_LOAD_STATUS", month: key, status: "complete", purpose });
     } catch (error) {
       post({ type: "MONTH_LOAD_STATUS", month: key, status: "error", message: String(error?.message || "Month loading failed"), purpose });
