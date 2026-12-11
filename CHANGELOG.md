@@ -2,6 +2,16 @@
 
 Notable project changes are documented here.
 
+## 0.31.0 — 2026-12-11
+
+- Analyze an inclusive custom date range in Overview and Daily Earnings, including
+  ranges that cross months. Partial totals identify months with missing data.
+- Select multiple Actors in the earnings legend to highlight their bars and see
+  combined revenue, net profit, costs, and profit margin for the period.
+- Read daily revenue and profit against a shared dollar axis in Overview.
+- Keep the Actor search open with the same query after each selection. Select or
+  clear all matching Actors while preserving selections from other searches.
+
 ## 0.30.0 — 2026-10-15
 
 - Added yearly earnings, run activity, and user activity with January–December

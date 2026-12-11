@@ -8,8 +8,7 @@ https://chromewebstore.google.com/detail/actor-analytics-for-apify/alhjjaafelbmf
 
 ## 1. Release package
 
-Version **0.30.0** No new permissions or site access
-are required for this update.
+Version **0.31.0** uses the existing storage permission and Apify Console site access.
 
 ## 2. Store listing
 
@@ -35,7 +34,8 @@ Actor Analytics for Apify (by MintAPI) adds a private analytics workspace direct
 KEY FEATURES
 
 • Overview with portfolio revenue, costs, net profit, margin, performance alerts, and month-over-month Actor trends
-• Daily stacked charts showing each Actor's contribution to revenue, profit, and costs
+• Custom date ranges for financial analysis, with daily revenue and profit plotted on a shared dollar axis
+• Select Actors in the earnings legend to highlight their bars and see combined revenue, net profit, costs, and margin
 • Daily run activity for successful, failed, aborted, timed-out, total runs, and results
 • Recent run inspector sampling each Actor's latest 200 runs, with direct Apify links, exit codes, resource usage, and diagnostic signals
 • Daily paying and free user activity by Actor
@@ -45,7 +45,7 @@ KEY FEATURES
 • Yearly earnings, run activity, and user activity with one monthly bar stacked by Actor
 • Yearly Actor performance totals and previous-year financial comparisons
 • Yearly traffic and acquisition with monthly count totals and weighted source/country estimates
-• Month/year timeframe controls, Actor filtering, rich tooltips, light/dark themes, and fullscreen analysis
+• Searchable Actor filtering with bulk selection of matching Actors, rich tooltips, light/dark themes, and fullscreen analysis
 
 Yearly user and visitor totals sum monthly Actor counts; the same person can appear in multiple months and Actors. Current-month data is partial. Actor quality shows current signals independently of the selected timeframe.
 
@@ -194,6 +194,9 @@ access tokens, request headers, or unrelated account information in screenshots.
 7. Check yearly Actor performance and Traffic & acquisition. The current month is partial; user and visitor counts sum monthly counts rather than distinct people across the year.
 8. Open Actor quality. The timeframe controls stay visible and retain the selected period, while quality signals remain independent of that period.
 9. Switch back to Month, choose a month/year, click Load, and verify Actor filtering.
+10. Choose Custom range, enter dates spanning two months, and click Apply. Check the daily trend in Overview.
+11. In Daily earnings, select two Actors in the legend. Check that both sets of bars stay highlighted and the summary shows their combined finances.
+12. In the Actor picker, type part of an Actor name and toggle a match. The query stays visible. Use Select matches or Clear matches and verify that selections outside the search are preserved.
 
 No separate extension account, API key, or payment is required. The extension uses the reviewer's existing signed-in Apify Console session and only displays data available to that account.
 ```
@@ -220,12 +223,11 @@ content.js
 interceptor.js
 styles.css
 logo.svg
-icons/
 ```
 
 For a Store update:
 
-1. Confirm the new `version` in `manifest.json` (this release: `0.30.0`).
+1. Confirm the new `version` in `manifest.json` (this release: `0.31.0`).
 2. Test the unpacked extension and run the checks above.
 3. Open the existing item in the Chrome Web Store Developer Dashboard and upload
    the generated ZIP under **Package**.
